@@ -56,3 +56,9 @@ g++ -std=c++17 -I"$headers/interface" -I"$headers/shared" crates/airos-controls/
     -lbe -ltranslation -ltracker -o /tmp/figcraft-preview-pixels
 /tmp/figcraft-preview-pixels
 ```
+
+## Mobile view
+
+Under air/OS Mobile (`MobileShell`) the window switches to a touch layout for phones and tablets
+built with Mobile Kit, and back to the desktop layout when the shell quits: see
+[mobile.md](mobile.md). Package `0.18.1~airos1-3`.

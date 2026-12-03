@@ -1,5 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=native/host.cpp");
+    println!("cargo:rerun-if-changed=native/mobile.h");
+    println!("cargo:rerun-if-changed=native/mobile-kit/MobileKit.h");
     println!("cargo:rerun-if-changed=native/accessibility.h");
     println!("cargo:rerun-if-changed=native/review.cpp");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("haiku") {

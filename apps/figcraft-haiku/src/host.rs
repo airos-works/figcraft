@@ -74,6 +74,11 @@ pub mod kind {
     pub const ACCESS_ACTION: i32 = 22;
     pub const START_CONTROL: i32 = 23;
     pub const IME: i32 = 21;
+    /// air/OS Mobile: `x` 1 when the window shows its touch layout, 0 for the desktop's; `y`
+    /// the kit's touch target size (logical pixels).
+    pub const MOBILE_VIEW: i32 = 24;
+    /// A native action sheet's answer: `id` the sheet, `x` the item's index or -1.
+    pub const SHEET_ANSWER: i32 = 25;
 }
 
 /// What an input method's [`kind::IME`] event (its `id`) says: the text being composed (the
@@ -109,6 +114,9 @@ unsafe extern "C" {
     fn vc_host_ui_scale() -> f32;
     fn vc_host_device_scale() -> f32;
     fn vc_host_dark() -> i32;
+    fn fc_host_mobile_skin(out: *mut u8) -> i32;
+    fn fc_host_action_sheet(window: i32, id: i32, title: *const c_char, items: *const c_char);
+    fn fc_host_toast(window: i32, text: *const c_char);
     fn vc_host_locale(languages: *mut *mut c_char) -> *mut c_char;
     fn vc_free(data: *mut c_void);
     fn vc_clipboard_get(mime: *const c_char, len: *mut usize) -> *mut c_void;
@@ -193,6 +201,16 @@ pub fn init(signature: &str) -> Result<Launch, String> {
 /// Opens a window (logical pixels; no position centres it on the active window's monitor) and
 /// returns its id. The first one is the main window, with the menu bar.
 pub fn open_window(spec: &WindowSpec) -> Option<i32> {
+    open_window_with(spec, 0)
+}
+
+/// Opens the document window: as [`open_window`], and it follows air/OS Mobile (the touch
+/// layout in MobileShell, see `docs/mobile.md`).
+pub fn open_document_window(spec: &WindowSpec) -> Option<i32> {
+    open_window_with(spec, 512)
+}
+
+fn open_window_with(spec: &WindowSpec, extra: i32) -> Option<i32> {
     let title = c(&spec.title);
     let [x, y] = spec.position.unwrap_or([-1.0, -1.0]);
     let [min_w, min_h] = spec.min_size.unwrap_or([1.0, 1.0]);
@@ -206,7 +224,8 @@ pub fn open_window(spec: &WindowSpec) -> Option<i32> {
         | flag(!spec.buttons[1], 32)
         | flag(!spec.buttons[2], 64)
         | flag(spec.floating, 128)
-        | flag(spec.fullscreen, 256);
+        | flag(spec.fullscreen, 256)
+        | extra;
     // SAFETY: a valid C string; the host copies it.
     let id = unsafe { vc_host_open_window(title.as_ptr(), x, y, spec.size[0], spec.size[1], min_w, min_h, max_w, max_h, flags) };
     (id > 0).then_some(id)
@@ -613,4 +632,28 @@ pub fn publish_accessibility(window: i32, items: &[crate::accessibility::Item]) 
     unsafe {
         fc_accessibility(window, rows.as_ptr(), rows.len());
     }
+}
+
+/// air/OS Mobile: the kit's skin colours (RGBA, in `touch::chrome::Skin`'s order) and whether
+/// it is the dark one.
+pub fn mobile_skin() -> (Vec<u8>, bool) {
+    let mut out = vec![0u8; figcraft_ui_egui::touch::chrome::SKIN_COLORS * 4];
+    // SAFETY: `out` has room for the SKIN_COLORS colours the host writes.
+    let dark = unsafe { fc_host_mobile_skin(out.as_mut_ptr()) } != 0;
+    (out, dark)
+}
+
+/// A native action sheet over `window`; its answer comes as a [`kind::SHEET_ANSWER`] event.
+pub fn action_sheet(window: i32, id: i32, title: &str, items: &[(String, bool)]) {
+    let lines: Vec<String> = items.iter().map(|(label, red)| format!("{}{}", if *red { "!" } else { "" }, label.replace('\n', " "))).collect();
+    let (t, x) = (c(title), c(&lines.join("\n")));
+    // SAFETY: valid C strings; the sheet copies them.
+    unsafe { fc_host_action_sheet(window, id, t.as_ptr(), x.as_ptr()) }
+}
+
+/// The Mobile Kit's toast over `window`.
+pub fn toast(window: i32, text: &str) {
+    let t = c(text);
+    // SAFETY: a valid C string; the toast copies it.
+    unsafe { fc_host_toast(window, t.as_ptr()) }
 }

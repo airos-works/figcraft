@@ -68,6 +68,8 @@
 #include <string>
 #include <vector>
 
+#include "mobile.h"
+
 
 extern "C" {
 
@@ -142,6 +144,11 @@ enum {
 	VC_IME = 21,
 	VC_ACCESS_ACTION = 22,
 	FC_START_CONTROL = 23,
+	// air/OS Mobile: x 1 when the window shows its touch layout, 0 for the
+	// desktop's; y the kit's touch target size (logical pixels).
+	FC_MOBILE_VIEW = 24,
+	// A native action sheet's answer: id the sheet, x the item's index or -1.
+	FC_SHEET_ANSWER = 25,
 };
 
 // What a VC_IME event's id says.
@@ -527,9 +534,20 @@ public:
 	// pixels), or that nothing takes typing (known false).
 	void SetImeCaret(bool known, BRect caret)
 	{
-		std::lock_guard<std::mutex> lock(fImeLock);
-		fImeCaretKnown = known;
-		fImeCaret = caret;
+		bool changed;
+		{
+			std::lock_guard<std::mutex> lock(fImeLock);
+			changed = fImeCaretKnown != known;
+			fImeCaretKnown = known;
+			fImeCaret = caret;
+		}
+		// In air/OS Mobile the shell's keyboard follows the text field.
+		if (changed) {
+			BMessage focus(craft_mobile::kTextFocus);
+			focus.AddBool("text", known);
+			if (Window() != NULL)
+				Window()->PostMessage(&focus);
+		}
 	}
 
 	// From the Rust thread: ends this window's input method transaction, if
@@ -902,7 +920,9 @@ public:
 		fDirectSink(NULL),
 		fDirectReported(false),
 		fFullscreen(false),
-		fSavedLook(look)
+		fSavedLook(look),
+		fMobile(false),
+		fTextFocus(false)
 	{
 		memset(&fDirect, 0, sizeof(fDirect));
 		fView = new VcView(Bounds(), id);
@@ -975,9 +995,54 @@ public:
 		Push(MakeEvent(VC_COLORS, fId));
 	}
 
+	// air/OS Mobile (native/mobile.h): the touch layout or the desktop's.
+	// Repeats are harmless; the interface is told every time.
+	void SetMobileView(bool mobile)
+	{
+		if (mobile != fMobile) {
+			fMobile = mobile;
+			if (mobile)
+				fLimits.Lift(this);
+			else
+				fLimits.Restore(this);
+			craft_mobile::SetKeyboardWanted(fView, !mobile || fTextFocus);
+		}
+		VcEvent event = MakeEvent(FC_MOBILE_VIEW, fId);
+		event.x = mobile ? 1 : 0;
+		event.y = BMobileKit::TargetSize();
+		Push(event);
+	}
+
+	bool IsMobile() const { return fMobile; }
+
 	virtual void MessageReceived(BMessage* message)
 	{
 		switch (message->what) {
+			case BMobileKit::B_MOBILE_VIEW_CHANGED:
+				SetMobileView(message->GetBool("mobile", false));
+				break;
+			case BMobileKit::B_MOBILE_WINDOW_QUERY:
+			{
+				BMessage reply(B_REPLY);
+				reply.AddBool("primary", true);
+				message->SendReply(&reply);
+				break;
+			}
+			case craft_mobile::kSheetChoice:
+			{
+				VcEvent event = MakeEvent(FC_SHEET_ANSWER, fId);
+				event.id = message->GetInt32("sheet", 0);
+				event.x = message->GetInt32("index", -1);
+				Push(event);
+				break;
+			}
+			case craft_mobile::kTextFocus:
+				if (message->HasBool("text"))
+					fTextFocus = message->GetBool("text", false);
+				if (fMobile)
+					craft_mobile::FollowTextFocus(this, fView, fTextFocus,
+						message->GetBool("settled", false));
+				break;
 			case B_FONTS_UPDATED:
 			case B_COLORS_UPDATED:
 				Push(MakeEvent(VC_COLORS, fId));
@@ -1128,6 +1193,10 @@ public:
 		if (fullscreen == fFullscreen)
 			return;
 		fFullscreen = fullscreen;
+		// In air/OS Mobile the window already fills the space the shell
+		// gives it, and the shell keeps its frame: a presentation fills that.
+		if (fMobile)
+			return;
 		if (fullscreen) {
 			fSavedFrame = Frame();
 			fSavedLook = Look();
@@ -1172,6 +1241,12 @@ private:
 	bool fFullscreen;
 	BRect fSavedFrame;
 	window_look fSavedLook;
+
+	// air/OS Mobile: the touch layout is on, the desktop's size limits, and
+	// whether the interface has a text field with the focus.
+	bool fMobile;
+	craft_mobile::SizeLimits fLimits;
+	bool fTextFocus;
 };
 
 
@@ -1929,6 +2004,8 @@ enum {
 	VC_WINDOW_NO_ZOOM = 64,
 	VC_WINDOW_FLOATING = 128,
 	VC_WINDOW_FULLSCREEN = 256,
+	// The document window: it follows air/OS Mobile (native/mobile.h).
+	VC_WINDOW_MOBILE = 512,
 };
 
 
@@ -2020,6 +2097,13 @@ vc_host_open_window(const char* title, float x, float y, float width,
 		window->Zoom();
 	if ((flags & VC_WINDOW_FULLSCREEN) != 0)
 		window->SetFullscreen(true);
+	if ((flags & VC_WINDOW_MOBILE) != 0) {
+		// In a running MobileShell the touch layout starts at once, and the
+		// shell fits the borderless window between its panels.
+		BMobileKit::PrepareWindow(window, [window](bool mobile) {
+			window->SetMobileView(mobile);
+		});
+	}
 	// A window made hidden stays locked by its maker (as BWindow's
 	// constructor leaves it) until it is first shown.
 	if ((flags & VC_WINDOW_HIDDEN) == 0)
@@ -2229,6 +2313,15 @@ vc_host_window_command(int32_t id, int32_t command, float a, float b)
 	if (window == NULL)
 		return;
 	int32 top = window->ViewTop();
+	// In air/OS Mobile the shell places and sizes the window.
+	if (window->IsMobile()) {
+		switch (command) {
+			case 1: case 2: case 4: case 6: case 8: case 9: case 12:
+			case 13: case 14:
+				window->Unlock();
+				return;
+		}
+	}
 	switch (command) {
 		case 1:
 		{
@@ -2375,6 +2468,46 @@ vc_host_device_scale()
 	if (best < 100 || best > 400)
 		return 1;
 	return best / 100.0f;
+}
+
+
+// air/OS Mobile (native/mobile.h): the kit's skin's colours into out
+// (craft_mobile::kSkinColors RGBA) and whether the skin is dark.
+int32_t
+fc_host_mobile_skin(uint8_t* out)
+{
+	return craft_mobile::ExportSkin(out);
+}
+
+
+// A native action sheet over a window: items one per line ('!' first: a
+// destructive one). The answer comes as an FC_SHEET_ANSWER event with the id.
+void
+fc_host_action_sheet(int32_t window, int32_t id, const char* title,
+	const char* items)
+{
+	VcWindow* owner = LockWindow(window);
+	if (owner == NULL) {
+		VcEvent event = MakeEvent(FC_SHEET_ANSWER, window);
+		event.id = id;
+		event.x = -1;
+		Push(event);
+		return;
+	}
+	craft_mobile::OpenSheet(owner, id, title, items);
+	owner->Unlock();
+}
+
+
+// The kit's toast in the middle of a window, for a moment.
+void
+fc_host_toast(int32_t window, const char* text)
+{
+	VcWindow* owner = LockWindow(window);
+	if (owner == NULL)
+		return;
+	BMobileKit::ShowToast(owner, text);
+	owner->Unlock();
 }
 
 

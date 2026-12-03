@@ -110,7 +110,7 @@ fn run() -> Result<(), String> {
     }
     host::claim_types(signature, &["application/x-figcraft"]);
     let scale = host::ui_scale();
-    let root = host::open_window(&host::WindowSpec {
+    let root = host::open_document_window(&host::WindowSpec {
         title: "FigCraft".into(),
         position: None,
         size: [1120.0 * scale, 720.0 * scale],

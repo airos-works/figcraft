@@ -30,6 +30,7 @@ impl FigApp {
         let pages_height = session.prefs.pages_height;
         Self {
             ui: UiState { left_width, right_width, pages_height, ..UiState::default() },
+            touch: None,
             session,
             canvas: canvas::CanvasState::default(),
             services,
@@ -253,7 +254,12 @@ impl FigApp {
         self.sync_dev_mode();
         self.end_pen_outside_design();
         tabs::relink_presents(self);
-        tabs::tab_bar(self, ui);
+        if self.touch.is_some() {
+            // air/OS Mobile: the touch layout's bar instead of the tabs.
+            crate::touch::top_bar(self, ui);
+        } else {
+            tabs::tab_bar(self, ui);
+        }
         // Control/window work and this pass's physical tab click may have replaced the owner.
         // A shared field ID in that replacement must never consume the old commit marker.
         let field_save = shortcuts::revalidate_field_save(self, &ctx, field_save);
@@ -274,7 +280,11 @@ impl FigApp {
         if !self.has_files() || self.ui.home {
             let docs = &self.session.docs;
             self.canvas.drop_closed(|uid| docs.iter().any(|d| d.uid == uid));
-            home::show(self, ui);
+            if self.touch.is_some() {
+                crate::touch::start_screen(self, ui);
+            } else {
+                home::show(self, ui);
+            }
             // The shortcuts panel belongs to the canvas; it doesn't hang over the home screen
             // (cleared after the home widgets, which may have just asked for it).
             self.ui.shortcuts_panel = false;
@@ -291,7 +301,8 @@ impl FigApp {
             self.observe_ime(&ctx, false);
             return;
         }
-        let hidden = self.session.ds().map(|d| d.view.ui_hidden).unwrap_or(false);
+        // The touch layout draws its own panels (`touch::panels`): the desktop's are hidden.
+        let hidden = self.touch.is_some() || self.session.ds().map(|d| d.view.ui_hidden).unwrap_or(false);
         // Minimized (Shift+Cmd/Ctrl+\, the Minimize button by the file name): "collapses the
         // navigation bar, left sidebar, and right sidebar"; "If you select an object while the
         // panels are minimized, the left sidebar remains minimized while the right sidebar expands
@@ -374,6 +385,9 @@ impl FigApp {
                     a11y::region(&mut self.ui.nav, ui, a11y::Region::Properties, egui::accesskit::Role::Pane, label);
                     right::right_panel(self, ui)
                 });
+        }
+        if self.touch.is_some() {
+            crate::touch::panels(self, ui);
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.canvas)).show(ui, |ui| {
             let worker = self.worker.take();

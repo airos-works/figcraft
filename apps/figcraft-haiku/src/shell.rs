@@ -81,6 +81,8 @@ pub fn run(root: i32, scale: f32, args: Args, roots: Option<Arc<Roots>>) -> Resu
     }
     windows::install(fig);
     let mut title = String::new();
+    // air/OS Mobile shows the touch layout: the kit's touch target in logical pixels.
+    let mut mobile: Option<f32> = None;
     'running: loop {
         host::wait(views.timeout());
         while let Some((ev, text)) = host::next_event() {
@@ -134,7 +136,20 @@ pub fn run(root: i32, scale: f32, args: Args, roots: Option<Arc<Roots>>) -> Resu
                     });
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
                 }
+                // air/OS Mobile: the touch layout, or the desktop's again.
+                kind::MOBILE_VIEW => {
+                    if (ev.x != 0.0) != mobile.is_some() {
+                        log::info!("air/OS Mobile: {} layout", if ev.x != 0.0 { "touch" } else { "desktop" });
+                    }
+                    mobile = (ev.x != 0.0).then_some(ev.y);
+                    set_mobile(mobile);
+                }
+                kind::SHEET_ANSWER => with_app(|app| app.touch_sheet_answer(ev.id as u32, (ev.x >= 0.0).then_some(ev.x as usize))).unwrap_or(()),
                 kind::COLORS => {
+                    // The kit's skin follows the panel colour.
+                    if mobile.is_some() {
+                        set_mobile(mobile);
+                    }
                     figcraft_render::air_os::clear_cache();
                     // Canvas jobs and retained tiles watch the font/layout generation.
                     figcraft_text::clear_layout_cache();
@@ -153,7 +168,11 @@ pub fn run(root: i32, scale: f32, args: Args, roots: Option<Arc<Roots>>) -> Resu
                 continue;
             }
             let Some(mut raw) = views.root_input() else { continue };
-            with_app(|app| raw.events.extend(windows::take_input(app, id)));
+            with_app(|app| {
+                raw.events.extend(windows::take_input(app, id));
+                // A finger's drag pans the canvas or moves what it holds (docs/mobile.md).
+                app.touch_input(&ctx, &mut raw);
+            });
             let closing = raw.viewport().close_requested();
             let out = ctx.run_ui(raw, |ui| {
                 with_app(|app| {
@@ -171,6 +190,14 @@ pub fn run(root: i32, scale: f32, args: Args, roots: Option<Arc<Roots>>) -> Resu
                     windows::guard(app, &ctx, |app| app.ui(ui));
                 });
             });
+            // The native sheets and toasts the touch layout asked for.
+            let (sheets, toasts) = with_app(|app| app.touch_requests()).unwrap_or_default();
+            for s in sheets {
+                host::action_sheet(root, s.id as i32, &s.title, &s.items);
+            }
+            for t in toasts {
+                host::toast(root, &t);
+            }
             let cancel = out.viewport_output.get(&id).is_some_and(|v| v.commands.contains(&ViewportCommand::CancelClose));
             if views.finish(id, out).close_root || (closing && !cancel) {
                 break 'running;
@@ -178,9 +205,23 @@ pub fn run(root: i32, scale: f32, args: Args, roots: Option<Arc<Roots>>) -> Resu
         }
         views.chores();
     }
+    // The desktop layout's settings, not the touch layout's.
+    with_app(|app| app.set_touch(None));
     with_app(|app| persistence::shutdown(app, dir.as_deref(), recovery::lock(&copies).take()));
     Ok(())
 }
+/// The touch layout with the kit's target size (logical pixels) and skin, or the desktop's.
+fn set_mobile(target: Option<f32>) {
+    let env = target.map(|t| {
+        let (colors, dark) = host::mobile_skin();
+        figcraft_ui_egui::touch::TouchEnv {
+            target: t / host::ui_scale().max(0.5),
+            skin: figcraft_ui_egui::touch::chrome::Skin::from_rgba(&colors, dark),
+        }
+    });
+    with_app(|app| app.set_touch(env));
+}
+
 fn window_input<'a>(ev: &RawEvent, text: &'a str) -> Option<WindowInput<'a>> {
     Some(match ev.kind {
         kind::ACCESS_ACTION => WindowInput::Accessible(crate::accessibility::request(ev.id, ev.node)?),

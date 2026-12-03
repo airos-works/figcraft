@@ -32,6 +32,7 @@ pub mod shortcuts;
 pub mod tabs;
 pub mod theme;
 pub mod toolbar;
+pub mod touch;
 pub mod ui_scale;
 pub mod widgets;
 pub mod windows;
@@ -807,6 +808,8 @@ pub(crate) struct PendingAck {
 
 /// The whole FigCraft UI.
 pub struct FigApp {
+    /// air/OS Mobile's touch layout, while the window shows it (`touch`).
+    pub(crate) touch: Option<touch::Touch>,
     pub session: Session,
     pub ui: UiState,
     pub canvas: canvas::CanvasState,
