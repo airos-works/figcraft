@@ -1,13 +1,10 @@
 # Mobile view (air/OS Mobile)
 
 When air/OS Mobile (`MobileShell`) is running, FigCraft's document window
-switches to a touch layout built with Mobile Kit (version 3;
-`apps/figcraft-haiku/native/mobile-kit/MobileKit.h` is a copy of air/OS's
-`headers/os/MobileKit.h` for older sysroots). It follows Figma's mobile and
-iPad apps (a file browser, the canvas, Layers and Design as sheets, and
-prototype play), drawn in the early, skeuomorphic iPad's look: brushed-metal
-bars, glossy buttons and segments, grouped tables, and the system's action
-sheets and toasts. The other Crafts use the same scheme.
+switches to a touch layout built with Mobile Kit version 5.
+The Haiku host uses the [pinned header](../apps/figcraft-haiku/native/mobile-kit/UPSTREAM.md)
+for native controls and messages from the shell. The Rust interface
+draws its own toolbars and segmented controls.
 
 The session, commands, dialogs and file panels are the desktop's; only the
 drawing changes. Leaving the shell puts the tab bar, toolbar, layers panel,
