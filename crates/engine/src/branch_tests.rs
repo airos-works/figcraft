@@ -152,6 +152,21 @@ fn styles_variables_and_comments_merge() {
 }
 
 #[test]
+fn a_branch_review_lists_a_timeline_change_by_its_page() {
+    let (mut s, id, _) = branched();
+    let page = s.ds().unwrap().page;
+    let name = s.doc().unwrap().node(page).unwrap().name.clone();
+    ok(&mut s, "motion.timeline", json!({"page": page, "duration": 3000}));
+    let review = ok(&mut s, "branch.review", json!({"id": id}));
+    let what: Vec<&str> = review["branch"]["document"].as_array().unwrap().iter().map(|d| d["what"].as_str().unwrap()).collect();
+    // The settings have no name of their own: the row says which page's timeline moved.
+    let want = format!("Timeline “{name}”");
+    assert!(what.contains(&want.as_str()), "{what:?}");
+    ok(&mut s, "branch.merge", json!({"id": id}));
+    assert_eq!(s.doc().unwrap().timelines.get(&page).unwrap().duration_ms, 3000);
+}
+
+#[test]
 fn branch_tabs_save_with_the_main_file_and_come_back() {
     let dir = std::env::temp_dir().join(format!("figcraft-branches-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -415,4 +430,26 @@ fn random_edits_on_both_sides_merge() {
         }
     }
     assert!(disjoint >= 10 && conflicted >= 5 && lists >= 3, "{disjoint} disjoint, {conflicted} with conflicts, {lists} lists merged item by item");
+}
+
+#[test]
+fn library_edits_on_a_branch_publish_from_main_after_the_merge() {
+    let mut s = Session::with_document(base());
+    let f = ok(&mut s, "frame.create", json!({"x": 0, "y": 0, "width": 10, "height": 10, "name": "Chip"}))["id"].clone();
+    let chip = NodeId(ok(&mut s, "component.create", json!({"ids": [f]}))["id"].as_u64().unwrap());
+    let first = ok(&mut s, "library.publish", json!({}))["version"].as_u64();
+    let id = ok(&mut s, "branch.create", json!({"name": "Rename"}))["id"].as_str().unwrap().to_string();
+    ok(&mut s, "object.rename", json!({"ids": [chip], "name": "Pill"}));
+    let published = s.doc().unwrap().published.clone();
+    // Both entry points refuse before making a version or reaching a server.
+    for (cmd, p) in [("library.publish", json!({})), ("library.publishToServer", json!({"server": "https://example.invalid/?key=k"}))] {
+        let err = s.execute(cmd, &p).unwrap_err();
+        assert!(matches!(err, crate::EngineError::Disabled(_, _)) && err.to_string().contains("merge"), "{cmd}: {err}");
+        assert_eq!(s.doc().unwrap().published, published, "{cmd} made no version");
+    }
+    ok(&mut s, "branch.merge", json!({"id": id}));
+    let out = ok(&mut s, "library.publish", json!({}));
+    assert!(out["version"].as_u64() > first, "{out}");
+    let lib = s.doc().unwrap().published.clone().unwrap();
+    assert!(lib.manifest.components.iter().any(|c| c.id == chip && c.name == "Pill"), "{:?}", lib.manifest.components);
 }

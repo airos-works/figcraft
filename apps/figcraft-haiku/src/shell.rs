@@ -22,6 +22,7 @@ pub fn run(root: i32, scale: f32, args: Args, roots: Option<Arc<Roots>>) -> Resu
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
     let _ = rayon::ThreadPoolBuilder::new().num_threads(workers).build_global();
     let ctx = egui::Context::default();
+    figcraft_ui_egui::framework::install(&ctx)?;
     ctx.enable_accesskit();
     let dev = host::device_scale();
     let views = Viewports::new(&ctx, Haiku::new()?, root, scale * dev, dev);
@@ -77,7 +78,9 @@ pub fn run(root: i32, scale: f32, args: Args, roots: Option<Arc<Roots>>) -> Resu
     let context = Arc::new(Mutex::new(Some(ctx.clone())));
     let mut serving = args.control;
     if let Some(port) = serving {
-        control_server::try_start(port, Duration::ZERO, queue.clone(), context.clone(), fig.session.events.clone()).map_err(|e| e.to_string())?;
+        crate::agents::serve_port(port, Duration::ZERO, &mut |listener, token, roots| {
+            control_server::serve_listener(listener, token, roots, queue.clone(), context.clone(), fig.session.events.clone())
+        })?;
     }
     windows::install(fig);
     let mut title = String::new();
@@ -108,8 +111,9 @@ pub fn run(root: i32, scale: f32, args: Args, roots: Option<Arc<Roots>>) -> Resu
                                 return Err("This editor already serves another project or port".into());
                             }
                         } else {
-                            control_server::try_start(port, Duration::ZERO, queue.clone(), context.clone(), app.session.events.clone())
-                                .map_err(|e| e.to_string())?;
+                            crate::agents::serve_port(port, Duration::ZERO, &mut |listener, token, roots| {
+                                control_server::serve_listener(listener, token, roots, queue.clone(), context.clone(), app.session.events.clone())
+                            })?;
                             serving = Some(port);
                             app.automation_roots = Some(roots.clone());
                         }
@@ -169,6 +173,7 @@ pub fn run(root: i32, scale: f32, args: Args, roots: Option<Arc<Roots>>) -> Resu
             }
             let Some(mut raw) = views.root_input() else { continue };
             with_app(|app| {
+                app.before_input(&ctx);
                 raw.events.extend(windows::take_input(app, id));
                 // A finger's drag pans the canvas or moves what it holds (docs/mobile.md).
                 app.touch_input(&ctx, &mut raw);

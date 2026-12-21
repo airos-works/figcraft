@@ -137,7 +137,14 @@ fn relative_paths_are_resolved_against_the_working_directory() {
     assert_eq!(here.check(Path::new("Cargo.toml"), Access::Read).unwrap(), std::fs::canonicalize("Cargo.toml").unwrap());
     assert!(here.check(Path::new("src/../Cargo.toml"), Access::Read).is_ok());
     let f = Fixture::new("relative");
-    assert!(f.rw().check(Path::new("Cargo.toml"), Access::Read).is_err());
+    // The refusal says what the relative path was taken as, since the working folder differs
+    // between a headless server and the app it attaches to (#2524).
+    let e = f.rw().check(Path::new("Cargo.toml"), Access::Read).unwrap_err();
+    assert!(e.contains(&std::path::absolute("Cargo.toml").unwrap().to_string_lossy().into_owned()), "{e}");
+    // So does a refusal inside a root (`..` below a missing folder; Windows folds it away by name).
+    if let Err(e) = here.check(Path::new("missing/../Cargo.toml"), Access::Read) {
+        assert!(e.contains(&std::path::absolute("missing/../Cargo.toml").unwrap().to_string_lossy().into_owned()), "{e}");
+    }
     // Relative roots too.
     assert_eq!(Roots::new(&[".".into()], &[]).unwrap(), here);
 }
@@ -769,6 +776,51 @@ fn only_resolved_paths_count_as_the_apps_own_folder() {
 }
 
 #[test]
+fn writing_into_a_missing_folder_names_it_without_creating_it() {
+    let f = Fixture::new("missing-parent");
+    let roots = Arc::new(f.rw());
+    let target = f.p("root/sub/deep/frame.png");
+    let missing = std::fs::canonicalize(f.0.join("root/sub")).unwrap().join("deep");
+    let e = confined(Some(&roots), || super::write(&target, b"x").expect_err("a missing parent folder is refused")).to_string();
+    assert!(e.contains("folder does not exist"), "{e}");
+    assert!(e.contains(&super::shown(&missing)), "{e}");
+    // The same message reaches a command that writes through `file_access` (MCP/CLI export).
+    let mut s = Session::new();
+    s.execute("frame.create", &json!({"x": 0, "y": 0, "width": 20, "height": 10})).unwrap();
+    let e = confined(Some(&roots), || s.execute("file.export", &json!({"format": "png", "path": target}))).unwrap_err().to_string();
+    assert!(e.contains("folder does not exist") && e.contains(&super::shown(&missing)), "{e}");
+    assert!(!f.0.join("root/sub/deep").exists(), "nothing was created for the missing folder");
+    // Unconfined writes get the same message for a relative path.
+    let cwd = std::env::current_dir().unwrap();
+    let rel = format!(
+        "no-such-folder-{}-{}/out.png",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    );
+    let e = super::write(&rel, b"x").expect_err("a missing parent folder is refused").to_string();
+    assert!(e.contains("folder does not exist") && e.contains("no-such-folder-"), "{e}");
+    assert!(!cwd.join(rel).exists(), "nothing was created for the missing folder");
+}
+
+#[test]
 fn sizes_read_as_a_person_says_them() {
     assert_eq!((super::size(300), super::size((12 << 20) - 5), super::size(13 << 29)), ("300 bytes".into(), "12 MB".into(), "6.5 GB".into()));
+}
+
+#[test]
+fn stamps_detect_same_size_atomic_replacements_with_identical_timestamps() {
+    let f = Fixture::new("stamp-identity");
+    let path = f.p("root/design.figcraft");
+    super::write(&path, b"old").unwrap();
+    let before = super::stamp(&path).unwrap();
+    super::write(&path, b"new").unwrap();
+    std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_times(std::fs::FileTimes::new().set_modified(before.modified.unwrap())).unwrap();
+    let after = super::stamp(&path).unwrap();
+    assert_eq!(before.len, after.len);
+    assert_eq!(before.modified, after.modified);
+    assert_ne!(before, after, "a stale window must see an atomic replacement");
+    assert_eq!(after, super::stamp(&path).unwrap(), "a stable file stays idle");
+    confined(Some(&Arc::new(f.rw())), || {
+        assert!(super::stamp(f.p("outside/secret.txt")).unwrap_err().to_string().contains("automation path rejected"));
+    });
 }

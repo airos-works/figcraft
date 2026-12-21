@@ -12,6 +12,9 @@ path = "src/main.rs"
 
 [target.'cfg(target_os = "haiku")'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std","fs"] }
+craft-control = { workspace = true }
+craft-automation = { workspace = true, features = ["agents", "ui"] }
+chrono = { workspace = true }
 figcraft-engine.workspace = true
 figcraft-ui-egui.workspace = true
 figcraft-collab-net.workspace = true
