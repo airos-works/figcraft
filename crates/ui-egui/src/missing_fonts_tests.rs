@@ -219,7 +219,14 @@ pub(crate) fn click_button_now(u: &mut Ui, label: &str) {
     u.ctx.enable_accesskit();
     u.frame(vec![]);
     let update = u.frame_output(vec![]).platform_output.accesskit_update.expect("an AccessKit update");
-    let node = update.nodes.iter().map(|(_, n)| n).find(|n| n.label() == Some(label)).unwrap_or_else(|| panic!("no {label:?} button"));
+    // A layer in the tree can have the same name as a button in the foreground dialog.
+    let node = update
+        .nodes
+        .iter()
+        .map(|(_, n)| n)
+        .filter(|n| n.label() == Some(label))
+        .max_by_key(|n| n.role() == egui::accesskit::Role::Button)
+        .unwrap_or_else(|| panic!("no {label:?} button"));
     let b = node.bounds().unwrap();
     let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
     u.button(at, true);

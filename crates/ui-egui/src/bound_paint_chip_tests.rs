@@ -59,8 +59,15 @@ fn row_under_search(u: &mut Ui, name: &str) -> (f64, f64, f64) {
     let out = u.frame_output(vec![]);
     let nodes = out.platform_output.accesskit_update.expect("an AccessKit update").nodes;
     let row = nodes.iter().map(|(_, n)| n).find(|n| n.role() == Role::RadioButton && n.label() == Some(name)).expect("the row");
-    let search = nodes.iter().map(|(_, n)| n).find(|n| n.role() == Role::TextInput).expect("the search field");
-    let (r, s) = (row.bounds().expect("row bounds"), search.bounds().expect("search bounds"));
+    // The inspector and layer panel also expose text fields. Use the one over the picker's column.
+    let r = row.bounds().expect("row bounds");
+    let x = (r.x0 + r.x1) / 2.0;
+    let s = nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::TextInput)
+        .filter_map(|(_, n)| n.bounds())
+        .find(|b| b.x0 <= x && x <= b.x1)
+        .expect("the picker search field");
     (r.y0, r.y1, s.y1)
 }
 
