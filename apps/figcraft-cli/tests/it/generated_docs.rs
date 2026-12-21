@@ -147,7 +147,7 @@ fn generation_creates_the_output_directory_and_can_run_again() -> std::io::Resul
     fs::write(&page, "old page")?;
     generator::generate(&output)?;
     assert_eq!(fs::read(page)?, first);
-    assert_eq!(fs::read_dir(output)?.count(), 19);
+    assert_eq!(fs::read_dir(output)?.count(), 20); // 15 manual pages and 5 shell completions
     Ok(())
 }
 
