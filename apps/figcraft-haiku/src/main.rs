@@ -10,6 +10,10 @@ mod args;
 mod control_server;
 
 #[cfg(target_os = "haiku")]
+#[path = "../../figcraft/src/agents.rs"]
+mod agents;
+
+#[cfg(target_os = "haiku")]
 #[path = "../../figcraft/src/recovery.rs"]
 mod recovery;
 
