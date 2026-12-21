@@ -290,7 +290,7 @@ pub fn bar(painter: &egui::Painter, rect: Rect, edge: Edge, skin: &Skin) {
     let mut y = rect.min.y + 3.0;
     let mut k = 0u32;
     while y < rect.max.y - 2.0 {
-        let a = if k % 3 == 0 { 10 } else { 5 };
+        let a = if k.is_multiple_of(3) { 10 } else { 5 };
         painter.hline(rect.x_range(), y, Stroke::new(1.0, Color32::from_white_alpha(a)));
         y += 3.0;
         k += 1;

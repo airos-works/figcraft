@@ -302,6 +302,30 @@ impl FigApp {
         motion::end_frame(self);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn prepare_chat(&mut self, ctx: &egui::Context) {
+        // The agent's settings are read once, before the first frame lays out the panels: a
+        // window last left on the Agent tab opens on it.
+        if !self.chat.is_loaded() {
+            let path = self.services.agent_config_path();
+            self.chat.ensure_loaded(path);
+            if self.chat.agents.panel {
+                self.ui.left_tab = LeftTab::Agent;
+                self.ui.left_collapsed = false;
+            }
+        }
+        crate::chat::publish_model(self);
+        crate::chat::shortcut(self, ctx);
+    }
+
+    fn show_tab_bar(&mut self, ui: &mut egui::Ui) {
+        if self.touch.is_some() {
+            crate::touch::top_bar(self, ui);
+        } else {
+            tabs::tab_bar(self, ui);
+        }
+    }
+
     fn frame_body(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // Before anything reads the keys: the window's Escape, which the runtime routes to no
@@ -311,21 +335,8 @@ impl FigApp {
         // target/caret. Outgoing IME receipts run after mutation and cannot authorize it.
         let ime_input = shortcuts::ImeInputBaseline::capture(self);
         let t = theme::Tokens::get(&ctx);
-        // The agent's settings are read once, before the first frame lays out the panels: a
-        // window last left on the Agent tab opens on it.
         #[cfg(not(target_arch = "wasm32"))]
-        if !self.chat.is_loaded() {
-            let path = self.services.agent_config_path();
-            self.chat.ensure_loaded(path);
-            if self.chat.agents.panel {
-                self.ui.left_tab = LeftTab::Agent;
-                self.ui.left_collapsed = false;
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::chat::publish_model(self);
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::chat::shortcut(self, &ctx);
+        self.prepare_chat(&ctx);
         // A field that had the keyboard when the frame began keeps its keys from the shortcuts
         // even if it lets go during the frame (Enter commits it), or as it began (egui drops the
         // focus on Escape before the frame, which cancels the field's edit and nothing else).
@@ -372,10 +383,8 @@ impl FigApp {
         let embed_canvas = view_only && crate::view_only::canvas(self);
         // A presentation in a window of its own plays on whatever this window shows.
         present::show_window(self, &ctx);
-        if !view_only && self.touch.is_some() {
-            crate::touch::top_bar(self, ui);
-        } else if !view_only {
-            tabs::tab_bar(self, ui);
+        if !view_only {
+            self.show_tab_bar(ui);
         }
         // Control/window work and this pass's physical tab click may have replaced the owner.
         // A shared field ID in that replacement must never consume the old commit marker.
