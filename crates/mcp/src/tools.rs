@@ -121,10 +121,10 @@ pub const TOOL_NAMES: &[&str] = &[
     "type_text",
     "inspect_ui",
     "wait_for_changes",
+    "agent_folders",
     "preview_air_os_design",
     "request_design_review",
     "design_review_status",
-    "agent_folders",
 ];
 
 /// The tools that take `document`: they act on the file it names instead of the one in front.
